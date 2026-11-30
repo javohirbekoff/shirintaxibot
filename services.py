@@ -120,7 +120,7 @@ class TaxiServices:
 
             delivered = {offer.driver_id for offer in await self.db.list_order_offers(order_id)}
             keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
-                text="✅ Zakazni olish", callback_data=f"driver:claim:{order_id}",
+                text="🚖 Taksi chaqirish", callback_data=f"driver:claim:{order_id}",
             )]])
             offer_text = f"🚕 <b>Yangi zakaz #{order_id}</b>\n\n{public_description(order)}"
             retry_needed = False

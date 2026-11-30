@@ -33,7 +33,10 @@ class AdminPanel(StatesGroup):
     balance_amount = State()
     commission = State()
     broadcast = State()
+<<<<<<< HEAD
     route_name = State()
+=======
+>>>>>>> 84f2aa7 (Update taxi bot menus and order flow)
     start_message = State()
     admin_username = State()
 
@@ -45,7 +48,10 @@ def _button(text: str, action: str) -> InlineKeyboardButton:
 _MENU = InlineKeyboardMarkup(inline_keyboard=[
     [_button("💳 Haydovchi balansini to‘ldirish", "balance"), _button("💵 Komissiya", "commission")],
     [_button("➖ Balansdan ayirish", "withdraw")],
+<<<<<<< HEAD
     [_button("🗺 Yo‘nalishlar", "routes"), _button("📊 Statistika", "stats")],
+=======
+>>>>>>> 84f2aa7 (Update taxi bot menus and order flow)
     [_button("📊 Statistika", "stats")],
     [_button("📝 Start xabarini tahrirlash", "start_message"), _button("👤 Admin lichkasini tahrirlash", "admin_contact")],
     [_button("📢 Xabar yuborish", "broadcast:choose"), _button("📬 Xabarlar holati", "message_status")],
@@ -118,6 +124,7 @@ async def request_driver_withdrawal(callback: CallbackQuery, state: FSMContext, 
     await bot.send_message(callback.from_user.id, "Balansidan ayiriladigan haydovchining Telegram ID sini kiriting.", reply_markup=_BACK)
 
 
+<<<<<<< HEAD
 @router.callback_query(F.data == "admin:routes")
 async def manage_routes(callback: CallbackQuery, db: Database, bot: Bot) -> None:
     await callback.answer()
@@ -165,6 +172,8 @@ async def remove_route(callback: CallbackQuery, db: Database, bot: Bot) -> None:
     await _send_routes(callback.from_user.id, db, bot)
 
 
+=======
+>>>>>>> 84f2aa7 (Update taxi bot menus and order flow)
 @router.callback_query(F.data == "admin:start_message")
 async def request_start_message(callback: CallbackQuery, state: FSMContext, db: Database, bot: Bot) -> None:
     await state.clear()

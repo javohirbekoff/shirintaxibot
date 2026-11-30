@@ -36,6 +36,10 @@ notepad .env
 - Komissiyaning boshlang‘ich miqdori `1 000 so‘m`. Admin miqdorni `/admin` ichidan o‘zgartiradi va haydovchi balansini Telegram ID orqali to‘ldiradi. Qabul paytida bot amaldagi komissiyani tekshiradi.
 - Admin panelidagi balansdan ayirish amali haydovchi balansidan faqat mavjud mablag‘ doirasida yechadi. Admin `/start` matnini va balans to‘ldirish admin username’ini o‘zgartirishi mumkin.
 - Xabarlar holati bo‘limida oxirgi reklama kampaniyasining holati va yetkazilgan/yetkazilmagan xabarlar soni ko‘rinadi. Dastur kutilmaganda to‘xtasa, faol kampaniya keyingi ishga tushganda `Uzilgan` deb belgilanadi.
+<<<<<<< HEAD
 - Qabul qilgan haydovchiga to‘liq zakaz alohida shaxsiy xabarda boradi. Qolgan haydovchilarga yuborilgan takliflar yopiladi va zakaz yopiq kanalda arxivlanadi.
+=======
+- Haydovchiga kelgan zakaz taklifidagi tugma “Taksi chaqirish” deb ko‘rinadi. Uni bosgan birinchi haydovchiga to‘liq zakaz alohida shaxsiy xabarda boradi. Qolgan haydovchilarga yuborilgan takliflar yopiladi va zakaz yopiq kanalda arxivlanadi.
+>>>>>>> 84f2aa7 (Update taxi bot menus and order flow)
 - Admin matn, rasm, video yoki ovozli xabarni alohida haydovchilar yoki yo‘lovchilar guruhiga yuborishi mumkin. Bot Telegram orqali kelgan inline tugmalarni nusxaga qo‘shadi. [Telegram Bot API `copyMessage`](https://core.telegram.org/bots/api#copymessage)
 - Bot qayta ishga tushganda SQLite da saqlangan zakaz va ariza xabarlarini yetkazishda davom etadi. Yuborish tasdiqlanishi bilan SQLite ga yozish orasida jarayon uzilsa, Telegram xabari takrorlanishi mumkin. Tasdiqlashgacha tugallanmagan anketalar va zakaz shakllari xotirada turadi. Bunday shaklni `/start` orqali qayta boshlash mumkin.
