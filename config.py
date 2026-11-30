@@ -12,6 +12,7 @@ class Config:
     admin_ids: tuple[int, ...]
     drivers_channel_id: int
     orders_channel_id: int
+    admin_username: str | None
     db_path: Path
 
 
@@ -47,10 +48,14 @@ def load_config() -> Config:
     db_path = os.getenv("DB_PATH", "").strip()
     volume = os.getenv("RAILWAY_VOLUME_MOUNT_PATH", "").strip()
     default_path = Path(volume or "data") / "taxi.sqlite3"
+    admin_username = os.getenv("ADMIN_USERNAME", "").strip().lstrip("@")
+    if admin_username and not re.fullmatch(r"[A-Za-z0-9_]{5,32}", admin_username):
+        raise ValueError("ADMIN_USERNAME uchun Telegram username kiriting, masalan admin_name.")
     return Config(
         bot_token=token,
         admin_ids=tuple(dict.fromkeys(map(int, raw_ids))),
         drivers_channel_id=drivers_channel,
         orders_channel_id=orders_channel,
+        admin_username=admin_username or None,
         db_path=Path(db_path) if db_path else default_path,
     )
