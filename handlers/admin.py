@@ -33,10 +33,6 @@ class AdminPanel(StatesGroup):
     balance_amount = State()
     commission = State()
     broadcast = State()
-<<<<<<< HEAD
-    route_name = State()
-=======
->>>>>>> 84f2aa7 (Update taxi bot menus and order flow)
     start_message = State()
     admin_username = State()
 
@@ -48,10 +44,6 @@ def _button(text: str, action: str) -> InlineKeyboardButton:
 _MENU = InlineKeyboardMarkup(inline_keyboard=[
     [_button("💳 Haydovchi balansini to‘ldirish", "balance"), _button("💵 Komissiya", "commission")],
     [_button("➖ Balansdan ayirish", "withdraw")],
-<<<<<<< HEAD
-    [_button("🗺 Yo‘nalishlar", "routes"), _button("📊 Statistika", "stats")],
-=======
->>>>>>> 84f2aa7 (Update taxi bot menus and order flow)
     [_button("📊 Statistika", "stats")],
     [_button("📝 Start xabarini tahrirlash", "start_message"), _button("👤 Admin lichkasini tahrirlash", "admin_contact")],
     [_button("📢 Xabar yuborish", "broadcast:choose"), _button("📬 Xabarlar holati", "message_status")],
@@ -124,56 +116,6 @@ async def request_driver_withdrawal(callback: CallbackQuery, state: FSMContext, 
     await bot.send_message(callback.from_user.id, "Balansidan ayiriladigan haydovchining Telegram ID sini kiriting.", reply_markup=_BACK)
 
 
-<<<<<<< HEAD
-@router.callback_query(F.data == "admin:routes")
-async def manage_routes(callback: CallbackQuery, db: Database, bot: Bot) -> None:
-    await callback.answer()
-    await _send_routes(callback.from_user.id, db, bot)
-
-
-async def _send_routes(user_id: int, db: Database, bot: Bot) -> None:
-    routes = await db.list_routes()
-    rows = [
-        [_button(f"❌ {name[:45]}", f"route:remove:{route_id}")]
-        for route_id, name in routes
-    ]
-    rows.append([_button("➕ Yo‘nalish qo‘shish", "route:add")])
-    rows.append([_button("⬅️ Admin panel", "menu")])
-    text = "Saqlangan yo‘nalishlar:" if routes else "Hozircha yo‘nalishlar kiritilmagan."
-    await bot.send_message(user_id, text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
-
-
-@router.callback_query(F.data == "admin:route:add")
-async def request_route(callback: CallbackQuery, state: FSMContext, bot: Bot) -> None:
-    await state.clear()
-    await state.set_state(AdminPanel.route_name)
-    await callback.answer()
-    await bot.send_message(callback.from_user.id, "Yangi yo‘nalish nomini yuboring. Bekor qilish uchun /cancel.", reply_markup=_BACK)
-
-
-@router.message(AdminPanel.route_name, ~Command("start", "cancel"))
-async def add_route(message: Message, state: FSMContext, db: Database) -> None:
-    name = (message.text or "").strip()
-    if not 3 <= len(name) <= 120:
-        await message.answer("Yo‘nalish nomini 3–120 belgida yozing.", reply_markup=_BACK)
-        return
-    if not await db.add_route(name):
-        await message.answer("Bu yo‘nalish ro‘yxatda bor. Boshqa nom kiriting.", reply_markup=_BACK)
-        return
-    await state.clear()
-    await message.answer("Yo‘nalish saqlandi.", reply_markup=_MENU)
-
-
-@router.callback_query(F.data.regexp(r"^admin:route:remove:[1-9][0-9]{0,8}$"))
-async def remove_route(callback: CallbackQuery, db: Database, bot: Bot) -> None:
-    route_id = int(callback.data.rsplit(":", 1)[1])
-    removed = await db.remove_route(route_id)
-    await callback.answer("Yo‘nalish o‘chirildi." if removed else "Yo‘nalish topilmadi.")
-    await _send_routes(callback.from_user.id, db, bot)
-
-
-=======
->>>>>>> 84f2aa7 (Update taxi bot menus and order flow)
 @router.callback_query(F.data == "admin:start_message")
 async def request_start_message(callback: CallbackQuery, state: FSMContext, db: Database, bot: Bot) -> None:
     await state.clear()
