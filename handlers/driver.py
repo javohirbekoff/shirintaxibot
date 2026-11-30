@@ -8,6 +8,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from config import Config
 from validation import clean_text, parse_phone
 
 if TYPE_CHECKING:
@@ -19,6 +20,11 @@ router = Router(name="driver")
 router.message.filter(F.chat.type == ChatType.PRIVATE)
 router.callback_query.filter(F.message.func(lambda message: isinstance(message, Message)))
 router.callback_query.filter(F.message.chat.type == ChatType.PRIVATE)
+
+DRIVER_MENU = InlineKeyboardMarkup(inline_keyboard=[
+    [InlineKeyboardButton(text="💰 Balansni ko‘rish", callback_data="driver:balance")],
+    [InlineKeyboardButton(text="💳 Balansni to‘ldirish", callback_data="driver:top_up")],
+])
 
 RETRY_REGISTRATION = InlineKeyboardMarkup(inline_keyboard=[
     [InlineKeyboardButton(text="Qayta ariza yuborish", callback_data="driver:register")],
@@ -50,7 +56,7 @@ async def driver_menu(callback: CallbackQuery, state: FSMContext, db: Database) 
         )
         if driver.balance < commission:
             text += "\nZakazlar kelishi uchun balansni to'ldiring."
-        await callback.message.answer(text)
+        await callback.message.answer(text, reply_markup=DRIVER_MENU)
         return
     if driver is not None and driver.review_status == "pending":
         await callback.message.answer("Arizangiz administrator ko'rib chiqishini kutmoqda.")
@@ -66,6 +72,32 @@ async def driver_menu(callback: CallbackQuery, state: FSMContext, db: Database) 
     await callback.message.answer(
         "Ism va familiyangizni yozing.\nBekor qilish uchun /cancel ni yuboring.",
     )
+
+
+@router.callback_query(F.data == "driver:balance")
+async def show_balance(callback: CallbackQuery, db: Database) -> None:
+    driver = await db.get_driver(callback.from_user.id)
+    if driver is None or not driver.is_approved:
+        await callback.answer("Haydovchi profilingiz tasdiqlanmagan.", show_alert=True)
+        return
+    balance = f"{driver.balance:,}".replace(",", " ")
+    await callback.answer(f"Balansingiz {balance} so‘m.", show_alert=True)
+
+
+@router.callback_query(F.data == "driver:top_up")
+async def request_balance_top_up(callback: CallbackQuery, config: Config, db: Database) -> None:
+    await callback.answer()
+    admin_username = await db.get_app_setting("admin_username", config.admin_username or "")
+    if admin_username:
+        contact = f"@{admin_username}"
+        text = f"Balansni to‘ldirish uchun admin bilan bog‘laning: {contact}"
+        markup = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Admin bilan bog‘lanish", url=f"https://t.me/{admin_username}")
+        ]])
+    else:
+        text = "Balansni to‘ldirish uchun bot administratoriga murojaat qiling. Admin username’i sozlanmagan."
+        markup = None
+    await callback.message.answer(text, reply_markup=markup)
 
 
 @router.message(DriverRegistration.full_name)
