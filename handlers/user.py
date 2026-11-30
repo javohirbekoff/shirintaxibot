@@ -9,7 +9,15 @@ from aiogram.enums import ChatType, ParseMode
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+)
 
 from validation import clean_text, parse_phone
 
@@ -23,18 +31,21 @@ router.message.filter(F.chat.type == ChatType.PRIVATE)
 router.callback_query.filter(F.message.func(lambda message: isinstance(message, Message)))
 router.callback_query.filter(F.message.chat.type == ChatType.PRIVATE)
 
-START_MENU = InlineKeyboardMarkup(inline_keyboard=[
-    [
-        InlineKeyboardButton(text="🚖 Yo'lovchi", callback_data="user:menu"),
-        InlineKeyboardButton(text="🚘 Haydovchi", callback_data="driver:menu"),
-    ],
-])
-PASSENGER_MENU = InlineKeyboardMarkup(inline_keyboard=[
-    [InlineKeyboardButton(text="📍 Zakaz berish", callback_data="user:order")],
-])
-DRIVER_ENTRY = InlineKeyboardMarkup(inline_keyboard=[
-    [InlineKeyboardButton(text="🚘 Haydovchi bo‘limi", callback_data="driver:menu")],
-])
+ROLE_CHOICE = ReplyKeyboardMarkup(
+    keyboard=[[KeyboardButton(text="🚖 Yo‘lovchi"), KeyboardButton(text="🚘 Haydovchi")]],
+    resize_keyboard=True,
+    is_persistent=True,
+)
+PASSENGER_MENU = ReplyKeyboardMarkup(
+    keyboard=[[KeyboardButton(text="📍 Zakaz berish")]],
+    resize_keyboard=True,
+    is_persistent=True,
+)
+DRIVER_ENTRY = ReplyKeyboardMarkup(
+    keyboard=[[KeyboardButton(text="🚘 Haydovchi")]],
+    resize_keyboard=True,
+    is_persistent=True,
+)
 ORDER_CONFIRMATION = InlineKeyboardMarkup(inline_keyboard=[
     [
         InlineKeyboardButton(text="✅ Tasdiqlash", callback_data="user:confirm"),
@@ -59,7 +70,7 @@ async def start(message: Message, state: FSMContext, db: Database) -> None:
     elif role == "driver":
         await message.answer(welcome, reply_markup=DRIVER_ENTRY)
     else:
-        await message.answer(welcome, reply_markup=START_MENU)
+        await message.answer(welcome, reply_markup=ROLE_CHOICE)
 
 
 @router.message(Command("cancel"))
@@ -68,29 +79,31 @@ async def cancel(message: Message, state: FSMContext, db: Database) -> None:
     await state.clear()
     role = await db.get_user_role(message.from_user.id)
     text = "Joriy amal bekor qilindi." if current_state else "Bo‘limni tanlang."
-    markup = PASSENGER_MENU if role == "passenger" else DRIVER_ENTRY if role == "driver" else START_MENU
+    markup = PASSENGER_MENU if role == "passenger" else ROLE_CHOICE if role is None else ReplyKeyboardRemove()
     await message.answer(text, reply_markup=markup)
 
 
-@router.callback_query(F.data == "user:menu")
-async def passenger_menu(callback: CallbackQuery, state: FSMContext, db: Database) -> None:
-    if not await db.choose_role(callback.from_user.id, "passenger"):
-        await callback.answer("Bu akkauntda haydovchi rolini tanlagansiz. Bitta akkaunt faqat bitta rolda ishlaydi.", show_alert=True)
+@router.message(F.text == "🚖 Yo‘lovchi")
+async def passenger_menu(message: Message, state: FSMContext, db: Database) -> None:
+    if not await db.choose_role(message.from_user.id, "passenger"):
+        await message.answer("Bu akkauntda haydovchi rolini tanlagansiz. Bitta akkaunt faqat bitta rolda ishlaydi.")
         return
-    await callback.answer()
     await state.clear()
-    await db.register_user(callback.from_user.id)
-    await callback.message.answer("Yo'lovchi bo'limi", reply_markup=PASSENGER_MENU)
+    await db.register_user(message.from_user.id)
+    await message.answer("Yo‘lovchi bo‘limi", reply_markup=PASSENGER_MENU)
 
 
-@router.callback_query(F.data == "user:order")
-async def start_order(callback: CallbackQuery, state: FSMContext) -> None:
-    await callback.answer()
+@router.message(F.text == "📍 Zakaz berish")
+async def start_order(message: Message, state: FSMContext, db: Database) -> None:
+    if await db.get_user_role(message.from_user.id) != "passenger":
+        await message.answer("Avval yo‘lovchi rolini tanlang.", reply_markup=ROLE_CHOICE)
+        return
     await state.clear()
     await state.set_state(OrderForm.phone)
-    await callback.message.answer(
+    await message.answer(
         "Telefon raqamingizni yozing. Masalan, +998 90 123 45 67.\n"
-        "Bekor qilish uchun /cancel ni yuboring."
+        "Bekor qilish uchun /cancel ni yuboring.",
+        reply_markup=ReplyKeyboardRemove(),
     )
 
 
