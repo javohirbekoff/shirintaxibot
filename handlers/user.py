@@ -32,6 +32,9 @@ START_MENU = InlineKeyboardMarkup(inline_keyboard=[
 PASSENGER_MENU = InlineKeyboardMarkup(inline_keyboard=[
     [InlineKeyboardButton(text="📍 Zakaz berish", callback_data="user:order")],
 ])
+DRIVER_ENTRY = InlineKeyboardMarkup(inline_keyboard=[
+    [InlineKeyboardButton(text="🚘 Haydovchi bo‘limi", callback_data="driver:menu")],
+])
 ORDER_CONFIRMATION = InlineKeyboardMarkup(inline_keyboard=[
     [
         InlineKeyboardButton(text="✅ Tasdiqlash", callback_data="user:confirm"),
@@ -47,21 +50,33 @@ class OrderForm(StatesGroup):
 
 
 @router.message(CommandStart())
-async def start(message: Message, state: FSMContext) -> None:
+async def start(message: Message, state: FSMContext, db: Database) -> None:
     await state.clear()
-    await message.answer("Xush kelibsiz! Rolingizni tanlang.", reply_markup=START_MENU)
+    welcome = await db.get_app_setting("start_message", "Xush kelibsiz! Rolingizni tanlang.")
+    role = await db.get_user_role(message.from_user.id)
+    if role == "passenger":
+        await message.answer(welcome, reply_markup=PASSENGER_MENU)
+    elif role == "driver":
+        await message.answer(welcome, reply_markup=DRIVER_ENTRY)
+    else:
+        await message.answer(welcome, reply_markup=START_MENU)
 
 
 @router.message(Command("cancel"))
-async def cancel(message: Message, state: FSMContext) -> None:
+async def cancel(message: Message, state: FSMContext, db: Database) -> None:
     current_state = await state.get_state()
     await state.clear()
-    text = "Joriy amal bekor qilindi." if current_state else "Rolingizni tanlang."
-    await message.answer(text, reply_markup=START_MENU)
+    role = await db.get_user_role(message.from_user.id)
+    text = "Joriy amal bekor qilindi." if current_state else "Bo‘limni tanlang."
+    markup = PASSENGER_MENU if role == "passenger" else DRIVER_ENTRY if role == "driver" else START_MENU
+    await message.answer(text, reply_markup=markup)
 
 
 @router.callback_query(F.data == "user:menu")
 async def passenger_menu(callback: CallbackQuery, state: FSMContext, db: Database) -> None:
+    if not await db.choose_role(callback.from_user.id, "passenger"):
+        await callback.answer("Bu akkauntda haydovchi rolini tanlagansiz. Bitta akkaunt faqat bitta rolda ishlaydi.", show_alert=True)
+        return
     await callback.answer()
     await state.clear()
     await db.register_user(callback.from_user.id)
@@ -80,7 +95,7 @@ async def start_order(callback: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.message(OrderForm.phone)
-async def enter_phone(message: Message, state: FSMContext) -> None:
+async def enter_phone(message: Message, state: FSMContext, db: Database) -> None:
     phone = parse_phone(message.text)
     if phone is None:
         await message.answer("Telefon raqamingizni +998 90 123 45 67 shaklida yozing.")
