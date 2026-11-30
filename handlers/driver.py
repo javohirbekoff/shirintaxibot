@@ -41,6 +41,9 @@ class DriverRegistration(StatesGroup):
 
 @router.callback_query(F.data.in_({"driver:menu", "driver:register"}))
 async def driver_menu(callback: CallbackQuery, state: FSMContext, db: Database) -> None:
+    if not await db.choose_role(callback.from_user.id, "driver"):
+        await callback.answer("Bu akkauntda yo‘lovchi rolini tanlagansiz. Bitta akkaunt faqat bitta rolda ishlaydi.", show_alert=True)
+        return
     await callback.answer()
     await state.clear()
     driver = await db.get_driver(callback.from_user.id)
