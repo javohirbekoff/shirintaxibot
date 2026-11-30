@@ -15,7 +15,13 @@ from aiogram.exceptions import (
     TelegramNotFound,
     TelegramRetryAfter,
 )
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    LinkPreviewOptions,
+    ReplyKeyboardMarkup,
+)
 
 from config import Config
 from database import Database, Driver, Order, OrderOffer
@@ -195,8 +201,16 @@ class TaxiServices:
                     if driver.is_approved else
                     "❌ Arizangiz rad etildi. Haydovchi menyusidan qayta ariza yuborishingiz mumkin."
                 )
+                keyboard = ReplyKeyboardMarkup(
+                    keyboard=[[
+                        KeyboardButton(text="💰 Balansni ko‘rish"),
+                        KeyboardButton(text="💳 Balansni to‘ldirish"),
+                    ]],
+                    resize_keyboard=True,
+                    is_persistent=True,
+                ) if driver.is_approved else None
                 try:
-                    await send_with_retry(self.bot.send_message, driver_id, text)
+                    await send_with_retry(self.bot.send_message, driver_id, text, reply_markup=keyboard)
                 except TelegramAPIError as error:
                     logger.warning("Driver review notice %s failed (%s)", driver_id, type(error).__name__)
                 else:
