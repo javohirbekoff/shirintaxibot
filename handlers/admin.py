@@ -46,6 +46,7 @@ _MENU = InlineKeyboardMarkup(inline_keyboard=[
     [_button("💳 Haydovchi balansini to‘ldirish", "balance"), _button("💵 Komissiya", "commission")],
     [_button("➖ Balansdan ayirish", "withdraw")],
     [_button("🗺 Yo‘nalishlar", "routes"), _button("📊 Statistika", "stats")],
+    [_button("📊 Statistika", "stats")],
     [_button("📝 Start xabarini tahrirlash", "start_message"), _button("👤 Admin lichkasini tahrirlash", "admin_contact")],
     [_button("📢 Xabar yuborish", "broadcast:choose"), _button("📬 Xabarlar holati", "message_status")],
 ])
