@@ -82,6 +82,7 @@ class Stats:
 SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS users (
     telegram_id INTEGER PRIMARY KEY,
+    role TEXT CHECK (role IN ('passenger', 'driver') OR role IS NULL),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -107,6 +108,27 @@ CREATE TABLE IF NOT EXISTS drivers (
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value INTEGER NOT NULL CHECK (value BETWEEN 0 AND {MAX_AMOUNT})
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS routes (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE
+);
+
+CREATE TABLE IF NOT EXISTS broadcasts (
+    id INTEGER PRIMARY KEY,
+    audience TEXT NOT NULL CHECK (audience IN ('drivers', 'passengers')),
+    status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'interrupted')),
+    total INTEGER NOT NULL DEFAULT 0,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -205,9 +227,30 @@ class Database:
                 await cursor.fetchone()
             async with connection.executescript(SCHEMA):
                 pass
+            async with connection.execute("PRAGMA table_info(users)") as cursor:
+                user_columns = {row["name"] for row in await cursor.fetchall()}
+            if "role" not in user_columns:
+                async with connection.execute(
+                    "ALTER TABLE users ADD COLUMN role TEXT CHECK (role IN ('passenger', 'driver') OR role IS NULL)"
+                ):
+                    pass
+            async with connection.execute(
+                "INSERT OR IGNORE INTO users(telegram_id, role) SELECT telegram_id, 'driver' FROM drivers"
+            ):
+                pass
+            async with connection.execute(
+                "UPDATE users SET role = 'driver' WHERE EXISTS (SELECT 1 FROM drivers WHERE drivers.telegram_id = users.telegram_id)"
+            ):
+                pass
+            async with connection.execute("UPDATE users SET role = 'passenger' WHERE role IS NULL"):
+                pass
             async with connection.execute(
                 "INSERT OR IGNORE INTO settings(key, value) VALUES ('commission', ?)",
                 (self.default_commission,),
+            ):
+                pass
+            async with connection.execute(
+                "UPDATE broadcasts SET status = 'interrupted', finished_at = CURRENT_TIMESTAMP WHERE status = 'running'"
             ):
                 pass
             version = await self._one(connection, "PRAGMA user_version")
@@ -225,13 +268,106 @@ class Database:
                     pass
             await connection.commit()
 
+    async def get_app_setting(self, key: str, default: str = "") -> str:
+        async with self._connect() as connection:
+            row = await self._one(connection, "SELECT value FROM app_settings WHERE key = ?", (key,))
+        return row["value"] if row is not None else default
+
+    async def set_app_setting(self, key: str, value: str) -> None:
+        async with self._connect() as connection:
+            async with connection.execute(
+                """
+                INSERT INTO app_settings(key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                (key, value),
+            ):
+                pass
+            await connection.commit()
+
+    async def list_routes(self) -> list[tuple[int, str]]:
+        async with self._connect() as connection:
+            async with connection.execute("SELECT id, name FROM routes ORDER BY name COLLATE NOCASE") as cursor:
+                return [(row["id"], row["name"]) for row in await cursor.fetchall()]
+
+    async def add_route(self, name: str) -> bool:
+        async with self._connect() as connection:
+            async with connection.execute("INSERT OR IGNORE INTO routes(name) VALUES (?)", (name,)) as cursor:
+                added = cursor.rowcount == 1
+            await connection.commit()
+        return added
+
+    async def remove_route(self, route_id: int) -> bool:
+        async with self._connect() as connection:
+            async with connection.execute("DELETE FROM routes WHERE id = ?", (route_id,)) as cursor:
+                removed = cursor.rowcount == 1
+            await connection.commit()
+        return removed
+
+    async def start_broadcast(self, audience: str, total: int) -> int:
+        if audience not in {"drivers", "passengers"} or total < 0:
+            raise ValueError("Invalid broadcast")
+        async with self._connect() as connection:
+            async with connection.execute(
+                "INSERT INTO broadcasts(audience, status, total) VALUES (?, 'running', ?)",
+                (audience, total),
+            ) as cursor:
+                broadcast_id = cursor.lastrowid
+            await connection.commit()
+        return broadcast_id
+
+    async def update_broadcast_progress(self, broadcast_id: int, delivered: int, failed: int) -> None:
+        await self._change(
+            "UPDATE broadcasts SET delivered = ?, failed = ? WHERE id = ? AND status = 'running'",
+            (delivered, failed, broadcast_id),
+        )
+
+    async def finish_broadcast(self, broadcast_id: int, status: str = "completed") -> None:
+        if status not in {"completed", "interrupted"}:
+            raise ValueError("Invalid broadcast status")
+        await self._change(
+            """
+            UPDATE broadcasts SET status = ?, finished_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND status = 'running'
+            """,
+            (status, broadcast_id),
+        )
+
+    async def get_latest_broadcast(self) -> dict[str, object] | None:
+        async with self._connect() as connection:
+            row = await self._one(connection, "SELECT * FROM broadcasts ORDER BY id DESC LIMIT 1")
+        return dict(row) if row is not None else None
+
+    async def choose_role(self, telegram_id: int, role: str) -> bool:
+        if role not in {"passenger", "driver"}:
+            raise ValueError("Invalid user role")
+        async with self._connect() as connection:
+            async with connection.execute(
+                "INSERT OR IGNORE INTO users(telegram_id, role) VALUES (?, ?)",
+                (telegram_id, role),
+            ):
+                pass
+            async with connection.execute(
+                "UPDATE users SET role = ? WHERE telegram_id = ? AND role IS NULL",
+                (role, telegram_id),
+            ):
+                pass
+            row = await self._one(connection, "SELECT role FROM users WHERE telegram_id = ?", (telegram_id,))
+            await connection.commit()
+        return row["role"] == role
+
+    async def get_user_role(self, telegram_id: int) -> str | None:
+        async with self._connect() as connection:
+            row = await self._one(connection, "SELECT role FROM users WHERE telegram_id = ?", (telegram_id,))
+        return row["role"] if row is not None else None
+
     async def register_user(self, telegram_id: int) -> None:
         await self._change(
-            "INSERT OR IGNORE INTO users(telegram_id) VALUES (?)", (telegram_id,)
+            "INSERT OR IGNORE INTO users(telegram_id, role) VALUES (?, 'passenger')", (telegram_id,)
         )
 
     async def list_passenger_ids(self) -> list[int]:
-        return await self._ids("SELECT telegram_id FROM users ORDER BY telegram_id")
+        return await self._ids("SELECT telegram_id FROM users WHERE role = 'passenger' ORDER BY telegram_id")
 
     async def list_approved_driver_ids(self) -> list[int]:
         return await self._ids(
@@ -404,6 +540,28 @@ class Database:
             await connection.commit()
             return row["balance"]
 
+    async def subtract_balance(self, telegram_id: int, amount: int) -> int | None:
+        if not 1 <= amount <= MAX_AMOUNT:
+            raise ValueError("Invalid withdrawal amount")
+        async with self._connect() as connection:
+            async with connection.execute(
+                """
+                UPDATE drivers SET balance = balance - ?
+                WHERE telegram_id = ? AND is_approved = 1 AND balance >= ?
+                """,
+                (amount, telegram_id, amount),
+            ) as cursor:
+                changed = cursor.rowcount == 1
+            row = await self._one(
+                connection,
+                "SELECT balance FROM drivers WHERE telegram_id = ? AND is_approved = 1",
+                (telegram_id,),
+            )
+            if row is None or not changed:
+                return None
+            await connection.commit()
+            return row["balance"]
+
     async def get_commission(self) -> int:
         async with self._connect() as connection:
             row = await self._one(connection, "SELECT value FROM settings WHERE key = 'commission'")
@@ -439,7 +597,7 @@ class Database:
     ) -> int:
         async with self._connect() as connection:
             async with connection.execute(
-                "INSERT OR IGNORE INTO users(telegram_id) VALUES (?)", (passenger_id,)
+                "INSERT OR IGNORE INTO users(telegram_id, role) VALUES (?, 'passenger')", (passenger_id,)
             ):
                 pass
             async with connection.execute(
