@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+from html import escape
+from typing import TYPE_CHECKING
+from uuid import uuid4
+
+from aiogram import F, Router
+from aiogram.enums import ChatType, ParseMode
+from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+
+from validation import clean_text, parse_phone
+
+if TYPE_CHECKING:
+    from database import Database
+    from services import TaxiServices
+
+
+router = Router(name="passenger")
+router.message.filter(F.chat.type == ChatType.PRIVATE)
+router.callback_query.filter(F.message.func(lambda message: isinstance(message, Message)))
+router.callback_query.filter(F.message.chat.type == ChatType.PRIVATE)
+
+START_MENU = InlineKeyboardMarkup(inline_keyboard=[
+    [
+        InlineKeyboardButton(text="🚖 Yo'lovchi", callback_data="user:menu"),
+        InlineKeyboardButton(text="🚘 Haydovchi", callback_data="driver:menu"),
+    ],
+])
+PASSENGER_MENU = InlineKeyboardMarkup(inline_keyboard=[
+    [InlineKeyboardButton(text="📍 Zakaz berish", callback_data="user:order")],
+])
+ORDER_CONFIRMATION = InlineKeyboardMarkup(inline_keyboard=[
+    [
+        InlineKeyboardButton(text="✅ Tasdiqlash", callback_data="user:confirm"),
+        InlineKeyboardButton(text="❌ Bekor qilish", callback_data="user:cancel"),
+    ],
+])
+
+
+class OrderForm(StatesGroup):
+    phone = State()
+    description = State()
+    confirmation = State()
+
+
+@router.message(CommandStart())
+async def start(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer("Xush kelibsiz! Rolingizni tanlang.", reply_markup=START_MENU)
+
+
+@router.message(Command("cancel"))
+async def cancel(message: Message, state: FSMContext) -> None:
+    current_state = await state.get_state()
+    await state.clear()
+    text = "Joriy amal bekor qilindi." if current_state else "Rolingizni tanlang."
+    await message.answer(text, reply_markup=START_MENU)
+
+
+@router.callback_query(F.data == "user:menu")
+async def passenger_menu(callback: CallbackQuery, state: FSMContext, db: Database) -> None:
+    await callback.answer()
+    await state.clear()
+    await db.register_user(callback.from_user.id)
+    await callback.message.answer("Yo'lovchi bo'limi", reply_markup=PASSENGER_MENU)
+
+
+@router.callback_query(F.data == "user:order")
+async def start_order(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer()
+    await state.clear()
+    await state.set_state(OrderForm.phone)
+    await callback.message.answer(
+        "Telefon raqamingizni yozing. Masalan, +998 90 123 45 67.\n"
+        "Bekor qilish uchun /cancel ni yuboring."
+    )
+
+
+@router.message(OrderForm.phone)
+async def enter_phone(message: Message, state: FSMContext) -> None:
+    phone = parse_phone(message.text)
+    if phone is None:
+        await message.answer("Telefon raqamingizni +998 90 123 45 67 shaklida yozing.")
+        return
+
+    await state.update_data(phone=phone)
+    await state.set_state(OrderForm.description)
+    await message.answer(
+        "Qayerdan qayerga borishingizni va safar tafsilotlarini yozing. "
+        "Masalan, Shirindan Latipovga, 3 kishi. Tavsifga telefon raqamini yozmang."
+    )
+
+
+@router.message(OrderForm.description)
+async def enter_description(message: Message, state: FSMContext) -> None:
+    description = clean_text(message.text or "", min_length=3, max_length=500)
+    if description is None:
+        await message.answer("Zakaz tavsifini 3–500 belgida matn ko'rinishida yozing.")
+        return
+
+    data = await state.get_data()
+    preview = await message.answer(
+        "<b>Zakazni tasdiqlaysizmi?</b>\n"
+        f"Telefon raqami: {escape(data['phone'])}\n"
+        f"Tavsif: {escape(description)}",
+        parse_mode=ParseMode.HTML,
+        reply_markup=ORDER_CONFIRMATION,
+    )
+    await state.update_data(
+        description=description,
+        preview_message_id=preview.message_id,
+        confirmation_key=uuid4().hex,
+    )
+    await state.set_state(OrderForm.confirmation)
+
+
+@router.message(OrderForm.confirmation)
+async def wait_for_confirmation(message: Message) -> None:
+    await message.answer("Zakazni yuborish yoki bekor qilish uchun tasdiqlash tugmalaridan foydalaning.")
+
+
+@router.callback_query(F.data == "user:confirm")
+async def confirm_order(
+    callback: CallbackQuery,
+    state: FSMContext,
+    db: Database,
+    services: TaxiServices,
+) -> None:
+    data = await state.get_data()
+    if (
+        await state.get_state() != OrderForm.confirmation.state
+        or data.get("preview_message_id") != callback.message.message_id
+    ):
+        await callback.answer("Bu tasdiqlash tugmasining muddati o'tgan.")
+        return
+
+    order_id = await db.create_order(
+        passenger_id=callback.from_user.id,
+        phone=data["phone"],
+        description=data["description"],
+        confirmation_key=data["confirmation_key"],
+    )
+    await state.clear()
+    try:
+        await callback.answer("Zakaz saqlandi.")
+        await callback.message.edit_text(
+            f"✅ Zakaz #{order_id} saqlandi. Haydovchi qabul qilishini kuting.",
+            reply_markup=PASSENGER_MENU,
+        )
+    finally:
+        await services.publish_order(order_id)
+
+
+@router.callback_query(F.data == "user:cancel")
+async def cancel_order(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    if (
+        await state.get_state() != OrderForm.confirmation.state
+        or data.get("preview_message_id") != callback.message.message_id
+    ):
+        await callback.answer("Bu tugmaning muddati o'tgan.")
+        return
+
+    await state.clear()
+    await callback.answer("Zakaz bekor qilindi.")
+    await callback.message.edit_text("Zakaz bekor qilindi.", reply_markup=PASSENGER_MENU)
