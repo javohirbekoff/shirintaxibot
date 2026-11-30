@@ -33,6 +33,9 @@ class AdminPanel(StatesGroup):
     balance_amount = State()
     commission = State()
     broadcast = State()
+    route_name = State()
+    start_message = State()
+    admin_username = State()
 
 
 def _button(text: str, action: str) -> InlineKeyboardButton:
@@ -40,11 +43,11 @@ def _button(text: str, action: str) -> InlineKeyboardButton:
 
 
 _MENU = InlineKeyboardMarkup(inline_keyboard=[
-    [_button("📊 Statistika", "stats")],
-    [_button("💰 Haydovchi balansini to‘ldirish", "balance")],
-    [_button("⚙️ Komissiya belgilash", "commission")],
-    [_button("🚘 Haydovchilarga reklama", "broadcast:drivers")],
-    [_button("🚖 Yo‘lovchilarga reklama", "broadcast:passengers")],
+    [_button("💳 Haydovchi balansini to‘ldirish", "balance"), _button("💵 Komissiya", "commission")],
+    [_button("➖ Balansdan ayirish", "withdraw")],
+    [_button("🗺 Yo‘nalishlar", "routes"), _button("📊 Statistika", "stats")],
+    [_button("📝 Start xabarini tahrirlash", "start_message"), _button("👤 Admin lichkasini tahrirlash", "admin_contact")],
+    [_button("📢 Xabar yuborish", "broadcast:choose"), _button("📬 Xabarlar holati", "message_status")],
 ])
 _BACK = InlineKeyboardMarkup(inline_keyboard=[[_button("⬅️ Admin panel", "menu")]])
 
@@ -91,6 +94,136 @@ async def show_stats(callback: CallbackQuery, state: FSMContext, db: Database, b
         parse_mode=ParseMode.HTML,
         reply_markup=_BACK,
     )
+
+
+@router.callback_query(F.data == "admin:broadcast:choose")
+async def choose_broadcast(callback: CallbackQuery, state: FSMContext, bot: Bot) -> None:
+    await state.clear()
+    await callback.answer()
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [_button("🚘 Haydovchilarga", "broadcast:drivers")],
+        [_button("🚖 Yo‘lovchilarga", "broadcast:passengers")],
+        [_button("⬅️ Admin panel", "menu")],
+    ])
+    await bot.send_message(callback.from_user.id, "Xabar yuboriladigan guruhni tanlang.", reply_markup=keyboard)
+
+
+@router.callback_query(F.data == "admin:withdraw")
+async def request_driver_withdrawal(callback: CallbackQuery, state: FSMContext, bot: Bot) -> None:
+    await state.clear()
+    await state.update_data(withdrawal=True)
+    await state.set_state(AdminPanel.driver_id)
+    await callback.answer()
+    await bot.send_message(callback.from_user.id, "Balansidan ayiriladigan haydovchining Telegram ID sini kiriting.", reply_markup=_BACK)
+
+
+@router.callback_query(F.data == "admin:routes")
+async def manage_routes(callback: CallbackQuery, db: Database, bot: Bot) -> None:
+    await callback.answer()
+    await _send_routes(callback.from_user.id, db, bot)
+
+
+async def _send_routes(user_id: int, db: Database, bot: Bot) -> None:
+    routes = await db.list_routes()
+    rows = [
+        [_button(f"❌ {name[:45]}", f"route:remove:{route_id}")]
+        for route_id, name in routes
+    ]
+    rows.append([_button("➕ Yo‘nalish qo‘shish", "route:add")])
+    rows.append([_button("⬅️ Admin panel", "menu")])
+    text = "Saqlangan yo‘nalishlar:" if routes else "Hozircha yo‘nalishlar kiritilmagan."
+    await bot.send_message(user_id, text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data == "admin:route:add")
+async def request_route(callback: CallbackQuery, state: FSMContext, bot: Bot) -> None:
+    await state.clear()
+    await state.set_state(AdminPanel.route_name)
+    await callback.answer()
+    await bot.send_message(callback.from_user.id, "Yangi yo‘nalish nomini yuboring. Bekor qilish uchun /cancel.", reply_markup=_BACK)
+
+
+@router.message(AdminPanel.route_name, ~Command("start", "cancel"))
+async def add_route(message: Message, state: FSMContext, db: Database) -> None:
+    name = (message.text or "").strip()
+    if not 3 <= len(name) <= 120:
+        await message.answer("Yo‘nalish nomini 3–120 belgida yozing.", reply_markup=_BACK)
+        return
+    if not await db.add_route(name):
+        await message.answer("Bu yo‘nalish ro‘yxatda bor. Boshqa nom kiriting.", reply_markup=_BACK)
+        return
+    await state.clear()
+    await message.answer("Yo‘nalish saqlandi.", reply_markup=_MENU)
+
+
+@router.callback_query(F.data.regexp(r"^admin:route:remove:[1-9][0-9]{0,8}$"))
+async def remove_route(callback: CallbackQuery, db: Database, bot: Bot) -> None:
+    route_id = int(callback.data.rsplit(":", 1)[1])
+    removed = await db.remove_route(route_id)
+    await callback.answer("Yo‘nalish o‘chirildi." if removed else "Yo‘nalish topilmadi.")
+    await _send_routes(callback.from_user.id, db, bot)
+
+
+@router.callback_query(F.data == "admin:start_message")
+async def request_start_message(callback: CallbackQuery, state: FSMContext, db: Database, bot: Bot) -> None:
+    await state.clear()
+    await state.set_state(AdminPanel.start_message)
+    await callback.answer()
+    current = await db.get_app_setting("start_message", "Xush kelibsiz! Rolingizni tanlang.")
+    await bot.send_message(callback.from_user.id, f"Hozirgi xabar:\n{current}\n\nYangi start xabarini yuboring.", reply_markup=_BACK)
+
+
+@router.message(AdminPanel.start_message, ~Command("start", "cancel"))
+async def save_start_message(message: Message, state: FSMContext, db: Database) -> None:
+    value = (message.text or "").strip()
+    if not 1 <= len(value) <= 1000:
+        await message.answer("Start xabarini 1–1000 belgida matn qilib yuboring.", reply_markup=_BACK)
+        return
+    await db.set_app_setting("start_message", value)
+    await state.clear()
+    await message.answer("Start xabari saqlandi.", reply_markup=_MENU)
+
+
+@router.callback_query(F.data == "admin:admin_contact")
+async def request_admin_username(callback: CallbackQuery, state: FSMContext, config: Config, db: Database, bot: Bot) -> None:
+    await state.clear()
+    await state.set_state(AdminPanel.admin_username)
+    await callback.answer()
+    current = await db.get_app_setting("admin_username", config.admin_username or "")
+    shown = f"@{current}" if current else "kiritilmagan"
+    await bot.send_message(callback.from_user.id, f"Hozirgi admin username’i: {shown}.\nYangi username yuboring. O‘chirish uchun 0 yozing.", reply_markup=_BACK)
+
+
+@router.message(AdminPanel.admin_username, ~Command("start", "cancel"))
+async def save_admin_username(message: Message, state: FSMContext, db: Database) -> None:
+    username = (message.text or "").strip().lstrip("@")
+    if username == "0":
+        username = ""
+    elif not re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
+        await message.answer("Telegram username’ni kiriting yoki o‘chirish uchun 0 yuboring.", reply_markup=_BACK)
+        return
+    await db.set_app_setting("admin_username", username)
+    await state.clear()
+    await message.answer("Admin username’i saqlandi.", reply_markup=_MENU)
+
+
+@router.callback_query(F.data == "admin:message_status")
+async def show_message_status(callback: CallbackQuery, db: Database, bot: Bot) -> None:
+    await callback.answer()
+    item = await db.get_latest_broadcast()
+    if item is None:
+        text = "Hozircha xabar yuborilmagan."
+    else:
+        audience = "haydovchilar" if item["audience"] == "drivers" else "yo‘lovchilar"
+        statuses = {"running": "Yuborilmoqda", "completed": "Tugallandi", "interrupted": "Uzilgan"}
+        text = (
+            f"Oxirgi xabar ID {item['id']}\n"
+            f"Holati: {statuses[item['status']]}\n"
+            f"Qabul qiluvchilar: {audience}\n"
+            f"Yetkazildi: {item['delivered']} / {item['total']}\n"
+            f"Yetkazilmadi: {item['failed']}"
+        )
+    await bot.send_message(callback.from_user.id, text, reply_markup=_BACK)
 
 
 @router.callback_query(F.data.regexp(r"^admin:review:(approve|reject):[0-9]{1,16}:[0-9]{1,18}$"))
@@ -146,12 +279,15 @@ async def show_driver(message: Message, state: FSMContext, db: Database) -> None
         await message.answer("Bu ID bo‘yicha tasdiqlangan haydovchi topilmadi.", reply_markup=_BACK)
         return
 
+    data = await state.get_data()
+    withdrawal = data.get("withdrawal", False)
     await state.update_data(balance_driver_id=driver.telegram_id)
     await state.set_state(AdminPanel.balance_amount)
+    instruction = "Balansdan ayiriladigan summani so‘mda kiriting." if withdrawal else "Balansga qo‘shiladigan summani so‘mda kiriting."
     await message.answer(
         f"{driver_caption(driver)}\n\n"
         f"Balansda {_money(driver.balance)} bor.\n"
-        "Balansga qo‘shiladigan summani so‘mda kiriting.",
+        f"{instruction}",
         parse_mode=ParseMode.HTML,
         reply_markup=_BACK,
     )
@@ -167,22 +303,26 @@ async def add_driver_balance(
         return
 
     driver_id = (await state.get_data()).get("balance_driver_id")
+    withdrawal = (await state.get_data()).get("withdrawal", False)
     if driver_id is None:
         await admin_menu(message, state)
         return
 
     try:
-        balance = await db.add_balance(driver_id, amount)
+        balance = await db.subtract_balance(driver_id, amount) if withdrawal else await db.add_balance(driver_id, amount)
     except OverflowError:
         await message.answer("Balans chegarasidan oshmaydigan summani kiriting.", reply_markup=_BACK)
         return
     await state.clear()
     if balance is None:
-        await message.answer("Balansni to‘ldirib bo‘lmadi.", reply_markup=_MENU)
+        result = "Haydovchi balansi bu summaga yetmaydi." if withdrawal else "Balansni to‘ldirib bo‘lmadi."
+        await message.answer(result, reply_markup=_MENU)
         return
     services.wake_delivery()
 
-    notice = f"Balansga {_money(amount)} qo‘shildi. Yangi balans {_money(balance)}."
+    action = "Balansdan" if withdrawal else "Balansga"
+    verb = "ayirildi" if withdrawal else "qo‘shildi"
+    notice = f"{action} {_money(amount)} {verb}. Yangi balans {_money(balance)}."
     try:
         await send_with_retry(bot.send_message, driver_id, f"💰 {notice}")
     except TelegramAPIError:
@@ -251,30 +391,40 @@ async def broadcast(message: Message, state: FSMContext, db: Database, bot: Bot)
         await message.answer("Xabar navbatga qo‘yildi.")
 
     delivered = 0
+    failed = 0
+    broadcast_id: int | None = None
     async with _broadcast_lock:
         recipient_ids = (
             await db.list_approved_driver_ids() if audience == "drivers" else await db.list_passenger_ids()
         )
+        broadcast_id = await db.start_broadcast(audience, len(recipient_ids))
         if recipient_ids:
             await message.answer("Xabar yuborilmoqda.")
-        for user_id in recipient_ids:
-            try:
-                await send_with_retry(
-                    bot.copy_message,
-                    chat_id=user_id,
-                    from_chat_id=message.chat.id,
-                    message_id=message.message_id,
-                    parse_mode=None,
-                    reply_markup=message.reply_markup,
-                )
-                delivered += 1
-            except TelegramAPIError:
-                logger.info("Could not copy broadcast to user %s", user_id)
-            await asyncio.sleep(0.05)
+        completed = False
+        try:
+            for user_id in recipient_ids:
+                try:
+                    await send_with_retry(
+                        bot.copy_message,
+                        chat_id=user_id,
+                        from_chat_id=message.chat.id,
+                        message_id=message.message_id,
+                        parse_mode=None,
+                        reply_markup=message.reply_markup,
+                    )
+                    delivered += 1
+                except TelegramAPIError:
+                    failed += 1
+                    logger.info("Could not copy broadcast to user %s", user_id)
+                await db.update_broadcast_progress(broadcast_id, delivered, failed)
+                await asyncio.sleep(0.05)
+            completed = True
+        finally:
+            await db.finish_broadcast(broadcast_id, "completed" if completed else "interrupted")
 
     await message.answer(
         f"📢 Xabar {delivered} ta foydalanuvchiga yetib bordi.\n"
-        f"Yetkazilmagan xabarlar {len(recipient_ids) - delivered} ta.",
+        f"Yetkazilmagan xabarlar {failed} ta.",
         reply_markup=_MENU,
     )
 
