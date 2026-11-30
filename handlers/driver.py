@@ -6,7 +6,13 @@ from aiogram import F, Router
 from aiogram.enums import ChatType
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (
+    CallbackQuery,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+)
 
 from config import Config
 from validation import clean_text, parse_phone
@@ -21,14 +27,19 @@ router.message.filter(F.chat.type == ChatType.PRIVATE)
 router.callback_query.filter(F.message.func(lambda message: isinstance(message, Message)))
 router.callback_query.filter(F.message.chat.type == ChatType.PRIVATE)
 
-DRIVER_MENU = InlineKeyboardMarkup(inline_keyboard=[
-    [InlineKeyboardButton(text="💰 Balansni ko‘rish", callback_data="driver:balance")],
-    [InlineKeyboardButton(text="💳 Balansni to‘ldirish", callback_data="driver:top_up")],
-])
+BALANCE_BUTTON = "💰 Balansni ko‘rish"
+TOP_UP_BUTTON = "💳 Balansni to‘ldirish"
+DRIVER_MENU = ReplyKeyboardMarkup(
+    keyboard=[[KeyboardButton(text=BALANCE_BUTTON), KeyboardButton(text=TOP_UP_BUTTON)]],
+    resize_keyboard=True,
+    is_persistent=True,
+)
 
-RETRY_REGISTRATION = InlineKeyboardMarkup(inline_keyboard=[
-    [InlineKeyboardButton(text="Qayta ariza yuborish", callback_data="driver:register")],
-])
+RETRY_REGISTRATION = ReplyKeyboardMarkup(
+    keyboard=[[KeyboardButton(text="Qayta ariza yuborish")]],
+    resize_keyboard=True,
+    is_persistent=True,
+)
 
 
 class DriverRegistration(StatesGroup):
@@ -39,14 +50,13 @@ class DriverRegistration(StatesGroup):
     photo = State()
 
 
-@router.callback_query(F.data.in_({"driver:menu", "driver:register"}))
-async def driver_menu(callback: CallbackQuery, state: FSMContext, db: Database) -> None:
-    if not await db.choose_role(callback.from_user.id, "driver"):
-        await callback.answer("Bu akkauntda yo‘lovchi rolini tanlagansiz. Bitta akkaunt faqat bitta rolda ishlaydi.", show_alert=True)
+@router.message(F.text.in_({"🚘 Haydovchi", "Qayta ariza yuborish"}))
+async def driver_menu(message: Message, state: FSMContext, db: Database) -> None:
+    if not await db.choose_role(message.from_user.id, "driver"):
+        await message.answer("Bu akkauntda yo‘lovchi rolini tanlagansiz. Bitta akkaunt faqat bitta rolda ishlaydi.")
         return
-    await callback.answer()
     await state.clear()
-    driver = await db.get_driver(callback.from_user.id)
+    driver = await db.get_driver(message.from_user.id)
     if driver is not None and driver.is_approved:
         commission = await db.get_commission()
         balance = f"{driver.balance:,}".replace(",", " ")
@@ -59,48 +69,48 @@ async def driver_menu(callback: CallbackQuery, state: FSMContext, db: Database) 
         )
         if driver.balance < commission:
             text += "\nZakazlar kelishi uchun balansni to'ldiring."
-        await callback.message.answer(text, reply_markup=DRIVER_MENU)
+        await message.answer(text, reply_markup=DRIVER_MENU)
         return
     if driver is not None and driver.review_status == "pending":
-        await callback.message.answer("Arizangiz administrator ko'rib chiqishini kutmoqda.")
+        await message.answer("Arizangiz administrator ko'rib chiqishini kutmoqda.", reply_markup=ReplyKeyboardRemove())
         return
-    if driver is not None and callback.data == "driver:menu":
-        await callback.message.answer(
+    if driver is not None and message.text != "Qayta ariza yuborish":
+        await message.answer(
             "Arizangiz rad etilgan. Yangidan ariza yuborishingiz mumkin.",
             reply_markup=RETRY_REGISTRATION,
         )
         return
 
     await state.set_state(DriverRegistration.full_name)
-    await callback.message.answer(
+    await message.answer(
         "Ism va familiyangizni yozing.\nBekor qilish uchun /cancel ni yuboring.",
+        reply_markup=ReplyKeyboardRemove(),
     )
 
 
-@router.callback_query(F.data == "driver:balance")
-async def show_balance(callback: CallbackQuery, db: Database) -> None:
-    driver = await db.get_driver(callback.from_user.id)
+@router.message(F.text == BALANCE_BUTTON)
+async def show_balance(message: Message, db: Database) -> None:
+    driver = await db.get_driver(message.from_user.id)
     if driver is None or not driver.is_approved:
-        await callback.answer("Haydovchi profilingiz tasdiqlanmagan.", show_alert=True)
+        await message.answer("Haydovchi profilingiz tasdiqlanmagan.")
         return
     balance = f"{driver.balance:,}".replace(",", " ")
-    await callback.answer(f"Balansingiz {balance} so‘m.", show_alert=True)
+    await message.answer(f"Balansingiz {balance} so‘m.", reply_markup=DRIVER_MENU)
 
 
-@router.callback_query(F.data == "driver:top_up")
-async def request_balance_top_up(callback: CallbackQuery, config: Config, db: Database) -> None:
-    await callback.answer()
+@router.message(F.text == TOP_UP_BUTTON)
+async def request_balance_top_up(message: Message, config: Config, db: Database) -> None:
+    driver = await db.get_driver(message.from_user.id)
+    if driver is None or not driver.is_approved:
+        await message.answer("Haydovchi profilingiz tasdiqlanmagan.")
+        return
     admin_username = await db.get_app_setting("admin_username", config.admin_username or "")
     if admin_username:
         contact = f"@{admin_username}"
-        text = f"Balansni to‘ldirish uchun admin bilan bog‘laning: {contact}"
-        markup = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Admin bilan bog‘lanish", url=f"https://t.me/{admin_username}")
-        ]])
+        text = f"Balansni to‘ldirish uchun admin bilan bog‘laning: https://t.me/{admin_username} ({contact})"
     else:
         text = "Balansni to‘ldirish uchun bot administratoriga murojaat qiling. Admin username’i sozlanmagan."
-        markup = None
-    await callback.message.answer(text, reply_markup=markup)
+    await message.answer(text, reply_markup=DRIVER_MENU)
 
 
 @router.message(DriverRegistration.full_name)
