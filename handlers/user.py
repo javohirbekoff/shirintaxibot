@@ -59,6 +59,12 @@ ORDER_CONFIRMATION = InlineKeyboardMarkup(inline_keyboard=[
 ])
 
 
+ORDER_DESCRIPTION_PROMPT = (
+    "Sizga yaqin bo'lgan haydovchilar aloqaga chiqishi uchun turgan joyingizni va boradigan joyingizni aniq yozing.\n"
+    "Masalan Shirindan Hokimiyat yonidan Bekobodga 2 kishi bor hozirga"
+)
+
+
 class OrderForm(StatesGroup):
     phone = State()
     description = State()
@@ -131,24 +137,24 @@ async def enter_phone(message: Message, state: FSMContext, db: Database) -> None
 
     await state.update_data(phone=phone)
     await state.set_state(OrderForm.description)
-    await message.answer(
-        "Sizga yaqin bo'lgan haydovchilar aloqaga chiqishi uchun turgan joyingizni va boradigan joyingizni aniq yozing.\n"
-        "Masalan Shirindan Hokimiyat yonidan Bekobodga 2 kishi bor hozirga"
-    )
+    prompt = await db.get_app_setting("order_description_prompt", ORDER_DESCRIPTION_PROMPT)
+    await message.answer(prompt, parse_mode=None)
 
 
 @router.message(OrderForm.description)
-async def enter_description(message: Message, state: FSMContext) -> None:
+async def enter_description(message: Message, state: FSMContext, db: Database) -> None:
     description = clean_text(message.text or "", min_length=3, max_length=500)
     if description is None:
         await message.answer("Zakaz tavsifini 3–500 belgida matn ko'rinishida yozing.")
         return
 
     data = await state.get_data()
+    reminder = await db.get_app_setting("order_confirmation_reminder", "")
+    reminder_line = f"\n\n<b>Eslatma:</b> {escape(reminder)}" if reminder else ""
     preview = await message.answer(
         "<b>Zakazni tasdiqlaysizmi?</b>\n"
         f"Telefon raqami: {escape(data['phone'])}\n"
-        f"Tavsif: {escape(description)}",
+        f"Tavsif: {escape(description)}{reminder_line}",
         parse_mode=ParseMode.HTML,
         reply_markup=ORDER_CONFIRMATION,
     )

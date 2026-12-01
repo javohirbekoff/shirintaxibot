@@ -11,6 +11,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from config import Config
+from handlers.user import ORDER_DESCRIPTION_PROMPT
 from database import MAX_AMOUNT, Database
 from services import TaxiServices, driver_caption, send_with_retry
 
@@ -34,6 +35,8 @@ class AdminPanel(StatesGroup):
     commission = State()
     broadcast = State()
     start_message = State()
+    order_description_prompt = State()
+    order_confirmation_reminder = State()
     admin_username = State()
 
 
@@ -46,6 +49,8 @@ _MENU = InlineKeyboardMarkup(inline_keyboard=[
     [_button("➖ Balansdan ayirish", "withdraw")],
     [_button("📊 Statistika", "stats")],
     [_button("📝 Start xabarini tahrirlash", "start_message"), _button("👤 Admin lichkasini tahrirlash", "admin_contact")],
+    [_button("📝 Zakaz so‘rovini tahrirlash", "order_description_prompt")],
+    [_button("📝 Eslatmani tahrirlash", "order_confirmation_reminder")],
     [_button("📢 Xabar yuborish", "broadcast:choose"), _button("📬 Xabarlar holati", "message_status")],
 ])
 _BACK = InlineKeyboardMarkup(inline_keyboard=[[_button("⬅️ Admin panel", "menu")]])
@@ -134,6 +139,63 @@ async def save_start_message(message: Message, state: FSMContext, db: Database) 
     await db.set_app_setting("start_message", value)
     await state.clear()
     await message.answer("Start xabari saqlandi.", reply_markup=_MENU)
+
+
+@router.callback_query(F.data == "admin:order_description_prompt")
+async def request_order_description_prompt(
+    callback: CallbackQuery, state: FSMContext, db: Database, bot: Bot
+) -> None:
+    await state.clear()
+    current = await db.get_app_setting("order_description_prompt", ORDER_DESCRIPTION_PROMPT)
+    await callback.answer()
+    await bot.send_message(
+        callback.from_user.id,
+        f"Hozirgi zakaz so‘rovi:\n{current}\n\nYangi matnni yuboring.",
+        parse_mode=None,
+        reply_markup=_BACK,
+    )
+    await state.set_state(AdminPanel.order_description_prompt)
+
+
+@router.message(AdminPanel.order_description_prompt, ~Command("start", "cancel"))
+async def save_order_description_prompt(message: Message, state: FSMContext, db: Database) -> None:
+    value = (message.text or "").strip()
+    if not 1 <= len(value) <= 1000:
+        await message.answer("Zakaz so‘rovini 1–1000 belgili matn qilib yuboring.", reply_markup=_BACK)
+        return
+    await db.set_app_setting("order_description_prompt", value)
+    await state.clear()
+    await message.answer("Zakaz so‘rovi saqlandi.", reply_markup=_MENU)
+
+
+@router.callback_query(F.data == "admin:order_confirmation_reminder")
+async def request_order_confirmation_reminder(
+    callback: CallbackQuery, state: FSMContext, db: Database, bot: Bot
+) -> None:
+    await state.clear()
+    current = await db.get_app_setting("order_confirmation_reminder", "")
+    await callback.answer()
+    await bot.send_message(
+        callback.from_user.id,
+        f"Hozirgi eslatma:\n{current or 'Sozlanmagan'}\n\n"
+        "Yangi matnni yuboring. Eslatmani olib tashlash uchun 0 yozing.",
+        parse_mode=None,
+        reply_markup=_BACK,
+    )
+    await state.set_state(AdminPanel.order_confirmation_reminder)
+
+
+@router.message(AdminPanel.order_confirmation_reminder, ~Command("start", "cancel"))
+async def save_order_confirmation_reminder(message: Message, state: FSMContext, db: Database) -> None:
+    value = (message.text or "").strip()
+    if not 1 <= len(value) <= 1000:
+        await message.answer("Eslatmani 1–1000 belgili matn qilib yuboring.", reply_markup=_BACK)
+        return
+
+    reminder = "" if value == "0" else value
+    await db.set_app_setting("order_confirmation_reminder", reminder)
+    await state.clear()
+    await message.answer("Eslatma saqlandi." if reminder else "Eslatma olib tashlandi.", reply_markup=_MENU)
 
 
 @router.callback_query(F.data == "admin:admin_contact")
