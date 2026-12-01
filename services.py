@@ -273,6 +273,7 @@ class TaxiServices:
                     self.bot.send_message,
                     order.driver_id,
                     f"✅ <b>Zakaz #{order.id} sizga biriktirildi</b>\n\n"
+                    f"<b>Yo‘lovchi telefoni</b> {escape(order.phone)}\n"
                     f"<b>Zakaz tavsifi</b> {shared_text(order.description, order.phone)}\n"
                     f"<b>Yechilgan komissiya</b> {commission} so‘m",
                     parse_mode=ParseMode.HTML,
