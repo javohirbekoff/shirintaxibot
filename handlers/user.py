@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import logging
 from html import escape
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from aiogram import F, Router
 from aiogram.enums import ChatType, ParseMode
+from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -27,6 +29,7 @@ if TYPE_CHECKING:
 
 
 router = Router(name="passenger")
+logger = logging.getLogger(__name__)
 router.message.filter(F.chat.type == ChatType.PRIVATE)
 router.callback_query.filter(F.message.func(lambda message: isinstance(message, Message)))
 router.callback_query.filter(F.message.chat.type == ChatType.PRIVATE)
@@ -167,19 +170,45 @@ async def confirm_order(
 
     order_id = await db.create_order(
         passenger_id=callback.from_user.id,
+        passenger_name=callback.from_user.full_name,
         phone=data["phone"],
         description=data["description"],
         confirmation_key=data["confirmation_key"],
     )
     await state.clear()
+    await callback.answer("Zakaz saqlandi.")
     try:
-        await callback.answer("Zakaz saqlandi.")
-        await callback.message.edit_text(
-            f"✅ Zakaz #{order_id} saqlandi. Haydovchi qabul qilishini kuting.",
-            reply_markup=PASSENGER_MENU,
-        )
-    finally:
-        await services.publish_order(order_id)
+        delivered = await services.publish_order(order_id)
+        if delivered:
+            status = (
+                f"✅ Zakaz #{order_id} saqlandi va {delivered} ta haydovchiga yuborildi. "
+                "Haydovchi qabul qilishini kuting."
+            )
+        else:
+            eligible_drivers = await db.list_eligible_driver_ids()
+            if eligible_drivers:
+                reason = "Haydovchilarga yetkazishda muammo bo‘ldi; bot avtomatik qayta urinadi."
+            else:
+                reason = (
+                    "Hozircha komissiyani to‘lashga balansi yetadigan tasdiqlangan haydovchi yo‘q. "
+                    "Bot haydovchilar tayyor bo‘lganda zakazni avtomatik yuboradi."
+                )
+            status = f"✅ Zakaz #{order_id} saqlandi. {reason}"
+    except Exception:
+        logger.exception("Order %s saved but immediate delivery failed", order_id)
+        status = f"✅ Zakaz #{order_id} saqlandi, lekin yuborishda xato bo‘ldi. Bot qayta urinadi."
+
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except TelegramAPIError as error:
+        logger.info("Could not remove confirmation buttons for order %s (%s)", order_id, type(error).__name__)
+    try:
+        await callback.message.edit_text(status)
+    except TelegramAPIError as error:
+        logger.warning("Could not update confirmation preview for order %s (%s)", order_id, type(error).__name__)
+        await callback.message.answer(status, reply_markup=PASSENGER_MENU)
+    else:
+        await callback.message.answer("Bosh menyu", reply_markup=PASSENGER_MENU)
 
 
 @router.callback_query(F.data == "user:cancel")

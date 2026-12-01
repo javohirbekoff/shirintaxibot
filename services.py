@@ -104,21 +104,30 @@ class TaxiServices:
         self._application_lock = asyncio.Lock()
         self._review_lock = asyncio.Lock()
         self._winner_lock = asyncio.Lock()
+        self._passenger_lock = asyncio.Lock()
+        self._finish_lock = asyncio.Lock()
         self._wakeup = asyncio.Event()
 
     def wake_delivery(self) -> None:
         self._wakeup.set()
 
-    async def publish_order(self, order_id: int) -> None:
+    async def publish_order(self, order_id: int) -> int:
         async with self._publish_lock:
             order = await self.db.get_order(order_id)
-            if order is None or order.status != "pending" or order.is_published:
-                return
+            if order is None or order.status != "pending":
+                return 0
+            existing_offers = await self.db.list_order_offers(order_id)
+            if order.is_published:
+                return len(existing_offers)
             eligible_drivers = await self.db.list_eligible_driver_ids()
             if not eligible_drivers:
-                return
+                logger.warning(
+                    "Order %s saved but not delivered: no approved driver has enough balance",
+                    order_id,
+                )
+                return 0
 
-            delivered = {offer.driver_id for offer in await self.db.list_order_offers(order_id)}
+            delivered = {offer.driver_id for offer in existing_offers}
             keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
                 text="🚖 Taksi chaqirish", callback_data=f"driver:claim:{order_id}",
             )]])
@@ -144,12 +153,19 @@ class TaxiServices:
                     logger.warning("Offer %s to driver %s failed (%s)", order_id, driver_id, type(error).__name__)
                 else:
                     is_pending = await self.db.record_order_offer(order_id, driver_id, message.message_id)
+                    delivered.add(driver_id)
                     if not is_pending:
                         self._wakeup.set()
-                        return
+                        return len(delivered)
                 await asyncio.sleep(0.05)
-            if not retry_needed:
+            if delivered and not retry_needed:
                 await self.db.mark_order_published(order_id)
+            if not delivered:
+                logger.warning(
+                    "Order %s saved but no driver chat accepted the offer; delivery will retry",
+                    order_id,
+                )
+            return len(delivered)
 
     async def request_driver_review(self, driver_id: int) -> bool:
         async with self._application_lock:
@@ -235,7 +251,14 @@ class TaxiServices:
 
     async def complete_order(self, order_id: int) -> bool:
         try:
-            return await self._notify_winner(order_id)
+            await self._finish_order(order_id)
+            order = await self.db.get_order(order_id)
+            return bool(
+                order is not None
+                and order.is_notified
+                and order.is_passenger_notified
+                and order.is_archived
+            )
         finally:
             self._wakeup.set()
 
@@ -265,6 +288,38 @@ class TaxiServices:
             await self.db.mark_order_notified(order.id)
             return True
 
+    async def _notify_passenger(self, order: Order) -> bool:
+        async with self._passenger_lock:
+            if order.is_passenger_notified:
+                return True
+            if order.status != "accepted" or order.driver_id is None:
+                return False
+            driver = await self.db.get_driver(order.driver_id)
+            if driver is None:
+                return False
+            try:
+                await send_with_retry(
+                    self.bot.send_message,
+                    order.passenger_id,
+                    f"✅ <b>Zakazingizni haydovchi qabul qildi</b>\n\n"
+                    f"<b>Haydovchi</b> {escape(driver.full_name)}\n"
+                    f"<b>Haydovchi telefoni</b> {escape(driver.phone)}\n"
+                    f"<b>Mashina</b> {escape(driver.car_model)}\n"
+                    f"<b>Mashina raqami</b> {escape(driver.plate_number)}\n\n"
+                    f"<b>Safar</b> {escape(order.description)}",
+                    parse_mode=ParseMode.HTML,
+                    protect_content=True,
+                )
+            except TelegramAPIError as error:
+                logger.warning(
+                    "Order %s passenger notification failed (%s)",
+                    order.id,
+                    type(error).__name__,
+                )
+                return False
+            await self.db.mark_passenger_notified(order.id)
+            return True
+
     async def _archive_order(self, order: Order) -> None:
         if order.is_archived or order.driver_id is None:
             return
@@ -280,7 +335,9 @@ class TaxiServices:
                     f"🚕 <b>Olingan zakaz #{order.id}</b>\n\n"
                     f"<b>Zakaz ID</b> {order.id}\n"
                     f"<b>Zakaz tavsifi</b> {escape(order.description)}\n"
+                    f"<b>Zakaz egasi</b> {escape(order.passenger_name or 'Yo‘lovchi')}\n"
                     f"<b>Mijoz raqami</b> {escape(order.phone)}\n\n"
+                    f"<b>Yo‘lovchi Telegram ID</b> <code>{order.passenger_id}</code>\n\n"
                     f"<b>Haydovchi</b> {escape(driver.full_name)}\n"
                     f"<b>Haydovchi raqami</b> {escape(driver.phone)}\n"
                     f"<b>Mashina</b> {escape(driver.car_model)} ({escape(driver.plate_number)})\n"
@@ -323,14 +380,16 @@ class TaxiServices:
         await self.db.delete_order_offer(order.id, offer.driver_id, offer.message_id)
 
     async def _finish_order(self, order_id: int) -> None:
-        await self._notify_winner(order_id)
-        order = await self.db.get_order(order_id)
-        if order is None or order.status != "accepted":
-            return
-        await self._archive_order(order)
-        for offer in await self.db.list_order_offers(order_id):
-            await self._close_offer(order, offer)
-            await asyncio.sleep(0.05)
+        async with self._finish_lock:
+            await self._notify_winner(order_id)
+            order = await self.db.get_order(order_id)
+            if order is None or order.status != "accepted":
+                return
+            await self._notify_passenger(order)
+            await self._archive_order(order)
+            for offer in await self.db.list_order_offers(order_id):
+                await self._close_offer(order, offer)
+                await asyncio.sleep(0.05)
 
     async def _recover(
         self,

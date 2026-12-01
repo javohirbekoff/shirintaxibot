@@ -40,6 +40,7 @@ class Driver:
 class Order:
     id: int
     passenger_id: int
+    passenger_name: str
     phone: str = field(repr=False)
     description: str = field(repr=False)
     status: OrderStatus
@@ -47,6 +48,7 @@ class Order:
     commission: int | None
     is_published: bool
     is_notified: bool
+    is_passenger_notified: bool
     is_archived: bool
     created_at: str
     accepted_at: str | None
@@ -134,6 +136,7 @@ CREATE TABLE IF NOT EXISTS broadcasts (
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY,
     passenger_id INTEGER NOT NULL REFERENCES users(telegram_id),
+    passenger_name TEXT NOT NULL DEFAULT '',
     phone TEXT NOT NULL,
     description TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted')),
@@ -142,6 +145,7 @@ CREATE TABLE IF NOT EXISTS orders (
     confirmation_key TEXT,
     is_published INTEGER NOT NULL DEFAULT 0 CHECK (is_published IN (0, 1)),
     is_notified INTEGER NOT NULL DEFAULT 0 CHECK (is_notified IN (0, 1)),
+    is_passenger_notified INTEGER NOT NULL DEFAULT 0 CHECK (is_passenger_notified IN (0, 1)),
     is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     accepted_at TEXT,
@@ -181,7 +185,7 @@ def _driver(row: aiosqlite.Row) -> Driver:
 def _order(row: aiosqlite.Row) -> Order:
     data = dict(row)
     del data["confirmation_key"]
-    for key in ("is_published", "is_notified", "is_archived"):
+    for key in ("is_published", "is_notified", "is_passenger_notified", "is_archived"):
         data[key] = bool(data[key])
     return Order(**data)
 
@@ -227,6 +231,23 @@ class Database:
                 await cursor.fetchone()
             async with connection.executescript(SCHEMA):
                 pass
+            async with connection.execute("PRAGMA table_info(orders)") as cursor:
+                order_columns = {row["name"] for row in await cursor.fetchall()}
+            if "passenger_name" not in order_columns:
+                async with connection.execute(
+                    "ALTER TABLE orders ADD COLUMN passenger_name TEXT NOT NULL DEFAULT ''"
+                ):
+                    pass
+            if "is_passenger_notified" not in order_columns:
+                async with connection.execute(
+                    "ALTER TABLE orders ADD COLUMN is_passenger_notified INTEGER NOT NULL DEFAULT 0 CHECK (is_passenger_notified IN (0, 1))"
+                ):
+                    pass
+                # Do not send new notifications for old accepted orders during migration.
+                async with connection.execute(
+                    "UPDATE orders SET is_passenger_notified = 1 WHERE status = 'accepted'"
+                ):
+                    pass
             async with connection.execute("PRAGMA table_info(users)") as cursor:
                 user_columns = {row["name"] for row in await cursor.fetchall()}
             if "role" not in user_columns:
@@ -591,6 +612,7 @@ class Database:
     async def create_order(
         self,
         passenger_id: int,
+        passenger_name: str,
         phone: str,
         description: str,
         confirmation_key: str | None = None,
@@ -602,11 +624,11 @@ class Database:
                 pass
             async with connection.execute(
                 """
-                INSERT INTO orders(passenger_id, phone, description, confirmation_key)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO orders(passenger_id, passenger_name, phone, description, confirmation_key)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(passenger_id, confirmation_key) DO NOTHING
                 """,
-                (passenger_id, phone, description, confirmation_key),
+                (passenger_id, passenger_name, phone, description, confirmation_key),
             ) as cursor:
                 order_id = cursor.lastrowid if cursor.rowcount == 1 else None
             if order_id is None:
@@ -740,6 +762,7 @@ class Database:
             SELECT id FROM orders
             WHERE status = 'accepted' AND (
                 is_notified = 0 OR is_archived = 0
+                OR is_passenger_notified = 0
                 OR EXISTS (SELECT 1 FROM order_offers WHERE order_offers.order_id = orders.id)
             )
             ORDER BY id
@@ -749,6 +772,12 @@ class Database:
     async def mark_order_notified(self, order_id: int) -> None:
         await self._change(
             "UPDATE orders SET is_notified = 1 WHERE id = ? AND status = 'accepted'", (order_id,)
+        )
+
+    async def mark_passenger_notified(self, order_id: int) -> None:
+        await self._change(
+            "UPDATE orders SET is_passenger_notified = 1 WHERE id = ? AND status = 'accepted'",
+            (order_id,),
         )
 
     async def mark_order_archived(self, order_id: int) -> None:
