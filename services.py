@@ -1,3 +1,5 @@
+import re
+import unicodedata
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
@@ -79,6 +81,18 @@ def driver_caption(driver: Driver) -> str:
     )
 
 
+def shared_text(value: str, phone: str) -> str:
+    text = unicodedata.normalize("NFKC", value)
+    text = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text)
+    digits = re.sub(r"\D", "", phone)
+    local = digits[3:] if digits.startswith("998") and len(digits) == 12 else digits
+    if local:
+        pattern = r"\D*".join(local)
+        text = re.sub(pattern, "[raqam yashirildi]", text)
+    text = re.sub(r"\+?\d(?:[\W_]*\d){6,}", "[raqam yashirildi]", text)
+    return escape(text)
+
+
 class TaxiServices:
     def __init__(self, bot: Bot, db: Database, config: Config) -> None:
         self.bot = bot
@@ -115,7 +129,7 @@ class TaxiServices:
             keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
                 text="✅ Zakazni olish", callback_data=f"driver:claim:{order_id}",
             )]])
-            offer_text = f"🚕 <b>Yangi zakaz #{order_id}</b>\nSafar tafsilotlari zakazni qabul qilganingizda yuboriladi."
+            offer_text = f"🚕 <b>Yangi zakaz #{order_id}</b>\n{shared_text(order.description, order.phone)}"
             retry_needed = False
             for driver_id in eligible_drivers:
                 if driver_id in delivered:
@@ -259,8 +273,7 @@ class TaxiServices:
                     self.bot.send_message,
                     order.driver_id,
                     f"✅ <b>Zakaz #{order.id} sizga biriktirildi</b>\n\n"
-                    f"<b>Mijoz raqami</b> {escape(order.phone)}\n"
-                    f"<b>Zakaz tavsifi</b> {escape(order.description)}\n"
+                    f"<b>Zakaz tavsifi</b> {shared_text(order.description, order.phone)}\n"
                     f"<b>Yechilgan komissiya</b> {commission} so‘m",
                     parse_mode=ParseMode.HTML,
                     link_preview_options=_NO_PREVIEW,
@@ -290,7 +303,7 @@ class TaxiServices:
                     f"<b>Haydovchi telefoni</b> {escape(driver.phone)}\n"
                     f"<b>Mashina</b> {escape(driver.car_model)}\n"
                     f"<b>Mashina raqami</b> {escape(driver.plate_number)}\n\n"
-                    f"<b>Safar</b> {escape(order.description)}",
+                    f"<b>Safar</b> {shared_text(order.description, order.phone)}",
                     parse_mode=ParseMode.HTML,
                     protect_content=True,
                 )
@@ -318,9 +331,8 @@ class TaxiServices:
                 text=(
                     f"🚕 <b>Olingan zakaz #{order.id}</b>\n\n"
                     f"<b>Zakaz ID</b> {order.id}\n"
-                    f"<b>Zakaz tavsifi</b> {escape(order.description)}\n"
-                    f"<b>Zakaz egasi</b> {escape(order.passenger_name or 'Yo‘lovchi')}\n"
-                    f"<b>Mijoz raqami</b> {escape(order.phone)}\n\n"
+                    f"<b>Zakaz tavsifi</b> {shared_text(order.description, order.phone)}\n"
+                    f"<b>Zakaz egasi</b> {shared_text(order.passenger_name or 'Yo‘lovchi', order.phone)}\n"
                     f"<b>Yo‘lovchi Telegram ID</b> <code>{order.passenger_id}</code>\n\n"
                     f"<b>Haydovchi</b> {escape(driver.full_name)}\n"
                     f"<b>Haydovchi raqami</b> {escape(driver.phone)}\n"

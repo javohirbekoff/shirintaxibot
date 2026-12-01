@@ -8,6 +8,9 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     CallbackQuery,
+    CopyTextButton,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
     KeyboardButton,
     Message,
     ReplyKeyboardMarkup,
@@ -110,7 +113,14 @@ async def request_balance_top_up(message: Message, config: Config, db: Database)
         text = f"Balansni to‘ldirish uchun admin bilan bog‘laning: https://t.me/{admin_username} ({contact})"
     else:
         text = "Balansni to‘ldirish uchun bot administratoriga murojaat qiling. Admin username’i sozlanmagan."
-    await message.answer(text, reply_markup=DRIVER_MENU)
+    admin_ids = ", ".join(f"<code>{value}</code>" for value in config.admin_ids)
+    text += f"\nBot adminining Telegram ID’si: {admin_ids}\nSizning Telegram ID’ingiz: <code>{driver.telegram_id}</code>"
+    copy_rows = [[InlineKeyboardButton(text="Mening ID raqamimni nusxalash",
+                                       copy_text=CopyTextButton(text=str(driver.telegram_id)))]]
+    if admin_username:
+        copy_rows.append([InlineKeyboardButton(text="Admin username’ini nusxalash",
+                                               copy_text=CopyTextButton(text=f"@{admin_username}"))])
+    await message.answer(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=copy_rows))
 
 
 @router.message(DriverRegistration.full_name)

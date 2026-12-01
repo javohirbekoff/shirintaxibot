@@ -132,8 +132,8 @@ async def enter_phone(message: Message, state: FSMContext, db: Database) -> None
     await state.update_data(phone=phone)
     await state.set_state(OrderForm.description)
     await message.answer(
-        "Qayerdan qayerga borishingizni va safar tafsilotlarini yozing. "
-        "Masalan, Shirindan Latipovga, 3 kishi. Tavsifga telefon raqamini yozmang."
+        "Sizga yaqin bo'lgan haydovchilar aloqaga chiqishi uchun turgan joyingizni va boradigan joyingizni aniq yozing.\n"
+        "Masalan Shirindan Hokimiyat yonidan Bekobodga 2 kishi bor hozirga"
     )
 
 
