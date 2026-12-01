@@ -1,7 +1,5 @@
 import asyncio
 import logging
-import re
-import unicodedata
 from collections.abc import Awaitable, Callable
 from html import escape
 from typing import ParamSpec, TypeVar
@@ -30,7 +28,6 @@ logger = logging.getLogger(__name__)
 P = ParamSpec("P")
 T = TypeVar("T")
 
-_PHONE_LIKE = re.compile(r"\+?\d(?:[\W_]*\d){6,}")
 _NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 _PERMANENT_CHAT_ERRORS = (TelegramBadRequest, TelegramForbiddenError, TelegramNotFound)
 
@@ -82,19 +79,6 @@ def driver_caption(driver: Driver) -> str:
     )
 
 
-def public_description(order: Order) -> str:
-    text = unicodedata.normalize("NFKC", order.description)
-    text = "".join(str(unicodedata.decimal(char)) if char.isdecimal() else char for char in text)
-    # Also catch the registered number when it is separated by words or symbols.
-    digits = "".join(char for char in order.phone if char.isdecimal())
-    if digits.startswith("998") and len(digits) == 12:
-        digits = digits[3:]
-    if digits:
-        separated = r"\D*".join(map(re.escape, digits))
-        text = re.sub(r"(?:\+?9\D*9\D*8\D*)?" + separated, "[telefon yashirildi]", text)
-    return escape(_PHONE_LIKE.sub("[telefon yashirildi]", text))
-
-
 class TaxiServices:
     def __init__(self, bot: Bot, db: Database, config: Config) -> None:
         self.bot = bot
@@ -131,7 +115,7 @@ class TaxiServices:
             keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
                 text="🚖 Taksi chaqirish", callback_data=f"driver:claim:{order_id}",
             )]])
-            offer_text = f"🚕 <b>Yangi zakaz #{order_id}</b>\n\n{public_description(order)}"
+            offer_text = f"🚕 <b>Yangi zakaz #{order_id}</b>\nSafar tafsilotlari zakazni qabul qilganingizda yuboriladi."
             retry_needed = False
             for driver_id in eligible_drivers:
                 if driver_id in delivered:
@@ -301,7 +285,7 @@ class TaxiServices:
                 await send_with_retry(
                     self.bot.send_message,
                     order.passenger_id,
-                    f"✅ <b>Zakazingizni haydovchi qabul qildi</b>\n\n"
+                    f"✅ <b>Zakaz #{order.id}: haydovchi qabul qildi</b>\n\n"
                     f"<b>Haydovchi</b> {escape(driver.full_name)}\n"
                     f"<b>Haydovchi telefoni</b> {escape(driver.phone)}\n"
                     f"<b>Mashina</b> {escape(driver.car_model)}\n"

@@ -160,7 +160,8 @@ async def save_admin_username(message: Message, state: FSMContext, db: Database)
 
 
 @router.callback_query(F.data == "admin:message_status")
-async def show_message_status(callback: CallbackQuery, db: Database, bot: Bot) -> None:
+async def show_message_status(callback: CallbackQuery, state: FSMContext, db: Database, bot: Bot) -> None:
+    await state.clear()
     await callback.answer()
     item = await db.get_latest_broadcast()
     if item is None:

@@ -29,7 +29,7 @@ notepad .env
 
 ## Bot qanday ishlaydi
 
-- Yo‘lovchi telefonini qo‘lda kiritadi. Bot O‘zbekistonning 9 xonali raqamlarini `+998` bilan saqlaydi. Xalqaro raqam `+` va mamlakat kodi bilan kiritiladi. Zakaz tasdiqlangach, haydovchilarga telefon maydonisiz yuboriladi. Tavsifdagi telefon shaklidagi raqamlar yashiriladi. Balansi yetarli tasdiqlangan haydovchi topilmasa, zakaz navbatda qoladi va bunday haydovchi paydo bo‘lganda yuboriladi.
+- Yo‘lovchi telefonini qo‘lda kiritadi. Bot O‘zbekistonning 9 xonali raqamlarini `+998` bilan saqlaydi. Xalqaro raqam `+` va mamlakat kodi bilan kiritiladi. Zakaz tasdiqlangach, haydovchilarga telefon maydonisiz yuboriladi. Taklifda zakaz ID si ko‘rsatiladi. Safar tavsifi va telefon raqami zakazni olgan haydovchiga yuboriladi. Balansi yetarli tasdiqlangan haydovchi topilmasa, zakaz navbatda qoladi va bunday haydovchi paydo bo‘lganda yuboriladi.
 - Har bir Telegram akkaunti bir marta yo‘lovchi yoki haydovchi rolini tanlaydi. Bot tanlovni SQLite da saqlaydi va boshqa rolni tanlashga yo‘l qo‘ymaydi.
 - Yo‘lovchi va haydovchi tanlovi, shuningdek haydovchining balans tugmalari Telegram klaviaturasining pastida chiqadi. Admin panelidagi menyu va boshqaruv tugmalari inline ko‘rinishda qoladi.
 - Haydovchi anketa va mashina rasmini yuboradi. Admin uni tasdiqlagach, haydovchiga balansni ko‘rish va to‘ldirish tugmalari keladi. To‘ldirish tugmasi `ADMIN_USERNAME` dagi admin bilan bog‘laydi. Bot rasmli anketani yopiq kanalga joylaydi. Rad etilgan haydovchi arizani qayta yuborishi mumkin.

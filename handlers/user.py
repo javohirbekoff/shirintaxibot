@@ -22,6 +22,7 @@ from aiogram.types import (
 )
 
 from validation import clean_text, parse_phone
+from handlers.driver import DRIVER_MENU
 
 if TYPE_CHECKING:
     from database import Database
@@ -66,14 +67,18 @@ class OrderForm(StatesGroup):
 @router.message(CommandStart())
 async def start(message: Message, state: FSMContext, db: Database) -> None:
     await state.clear()
-    welcome = await db.get_app_setting("start_message", "Xush kelibsiz! Rolingizni tanlang.")
     role = await db.get_user_role(message.from_user.id)
-    if role == "passenger":
-        await message.answer(welcome, reply_markup=PASSENGER_MENU)
-    elif role == "driver":
-        await message.answer(welcome, reply_markup=DRIVER_ENTRY)
-    else:
-        await message.answer(welcome, reply_markup=ROLE_CHOICE)
+    default = "Xush kelibsiz!" if role else "Xush kelibsiz! Rolingizni tanlang."
+    welcome = await db.get_app_setting("start_message", default)
+    markup = PASSENGER_MENU if role == "passenger" else ROLE_CHOICE
+    if role == "driver":
+        markup = await driver_keyboard(db, message.from_user.id)
+    await message.answer(welcome, reply_markup=markup)
+
+
+async def driver_keyboard(db: Database, user_id: int) -> ReplyKeyboardMarkup:
+    driver = await db.get_driver(user_id)
+    return DRIVER_MENU if driver and driver.is_approved else DRIVER_ENTRY
 
 
 @router.message(Command("cancel"))
@@ -82,7 +87,9 @@ async def cancel(message: Message, state: FSMContext, db: Database) -> None:
     await state.clear()
     role = await db.get_user_role(message.from_user.id)
     text = "Joriy amal bekor qilindi." if current_state else "Bo‘limni tanlang."
-    markup = PASSENGER_MENU if role == "passenger" else ROLE_CHOICE if role is None else ReplyKeyboardRemove()
+    markup = PASSENGER_MENU if role == "passenger" else ROLE_CHOICE
+    if role == "driver":
+        markup = await driver_keyboard(db, message.from_user.id)
     await message.answer(text, reply_markup=markup)
 
 
@@ -98,7 +105,11 @@ async def passenger_menu(message: Message, state: FSMContext, db: Database) -> N
 
 @router.message(F.text == "📍 Zakaz berish")
 async def start_order(message: Message, state: FSMContext, db: Database) -> None:
-    if await db.get_user_role(message.from_user.id) != "passenger":
+    role = await db.get_user_role(message.from_user.id)
+    if role == "driver":
+        await message.answer("Siz haydovchi sifatida ro‘yxatdan o‘tgansiz.", reply_markup=await driver_keyboard(db, message.from_user.id))
+        return
+    if role != "passenger":
         await message.answer("Avval yo‘lovchi rolini tanlang.", reply_markup=ROLE_CHOICE)
         return
     await state.clear()
@@ -176,7 +187,10 @@ async def confirm_order(
         confirmation_key=data["confirmation_key"],
     )
     await state.clear()
-    await callback.answer("Zakaz saqlandi.")
+    try:
+        await callback.answer("Zakaz saqlandi.")
+    except TelegramAPIError:
+        logger.info("Could not acknowledge confirmation for order %s", order_id)
     try:
         delivered = await services.publish_order(order_id)
         if delivered:
@@ -223,4 +237,7 @@ async def cancel_order(callback: CallbackQuery, state: FSMContext) -> None:
 
     await state.clear()
     await callback.answer("Zakaz bekor qilindi.")
-    await callback.message.edit_text("Zakaz bekor qilindi.", reply_markup=PASSENGER_MENU)
+    try:
+        await callback.message.edit_text("Zakaz bekor qilindi.")
+    finally:
+        await callback.message.answer("Bosh menyu", reply_markup=PASSENGER_MENU)

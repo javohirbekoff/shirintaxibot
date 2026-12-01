@@ -275,7 +275,7 @@ class Database:
             ):
                 pass
             version = await self._one(connection, "PRAGMA user_version")
-            if version[0] < 1:
+            if version[0] < 2:
                 # Earlier versions marked pending orders published even with an empty audience.
                 async with connection.execute(
                     """
@@ -285,7 +285,7 @@ class Database:
                     """
                 ):
                     pass
-                async with connection.execute("PRAGMA user_version = 1"):
+                async with connection.execute("PRAGMA user_version = 2"):
                     pass
             await connection.commit()
 
@@ -599,7 +599,7 @@ class Database:
                 connection,
                 """
                 SELECT
-                    (SELECT COUNT(*) FROM users) AS passengers,
+                    (SELECT COUNT(*) FROM users WHERE role = 'passenger') AS passengers,
                     (SELECT COUNT(*) FROM drivers WHERE is_approved = 1) AS approved_drivers,
                     COUNT(CASE WHEN status = 'accepted' THEN 1 END) AS accepted_orders,
                     COUNT(CASE WHEN status = 'pending' THEN 1 END) AS pending_orders,
