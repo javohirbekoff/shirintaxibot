@@ -8,9 +8,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     CallbackQuery,
-    CopyTextButton,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
+    LinkPreviewOptions,
     KeyboardButton,
     Message,
     ReplyKeyboardMarkup,
@@ -108,19 +106,18 @@ async def request_balance_top_up(message: Message, config: Config, db: Database)
         await message.answer("Haydovchi profilingiz tasdiqlanmagan.")
         return
     admin_username = await db.get_app_setting("admin_username", config.admin_username or "")
+    text = (
+        "💳 Balansni to‘ldirish uchun adminga yozing.\n"
+        f"Telegram ID: <code>{driver.telegram_id}</code>"
+    )
+    preview = None
     if admin_username:
-        contact = f"@{admin_username}"
-        text = f"Balansni to‘ldirish uchun admin bilan bog‘laning: https://t.me/{admin_username} ({contact})"
+        admin_url = f"https://t.me/{admin_username}"
+        text += f'\n\n<a href="{admin_url}">👤 Admin lichkasini ochish</a>'
+        preview = LinkPreviewOptions(url=admin_url, prefer_small_media=True)
     else:
-        text = "Balansni to‘ldirish uchun bot administratoriga murojaat qiling. Admin username’i sozlanmagan."
-    admin_ids = ", ".join(f"<code>{value}</code>" for value in config.admin_ids)
-    text += f"\nBot adminining Telegram ID’si: {admin_ids}\nSizning Telegram ID’ingiz: <code>{driver.telegram_id}</code>"
-    copy_rows = [[InlineKeyboardButton(text="Mening ID raqamimni nusxalash",
-                                       copy_text=CopyTextButton(text=str(driver.telegram_id)))]]
-    if admin_username:
-        copy_rows.append([InlineKeyboardButton(text="Admin username’ini nusxalash",
-                                               copy_text=CopyTextButton(text=f"@{admin_username}"))])
-    await message.answer(text, parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=copy_rows))
+        text += "\n\nAdmin username’i sozlanmagan."
+    await message.answer(text, parse_mode="HTML", link_preview_options=preview, reply_markup=DRIVER_MENU)
 
 
 @router.message(DriverRegistration.full_name)
