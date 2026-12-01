@@ -334,6 +334,7 @@ class TaxiServices:
                     f"<b>Zakaz ID</b> {order.id}\n"
                     f"<b>Zakaz tavsifi</b> {shared_text(order.description, order.phone)}\n"
                     f"<b>Zakaz egasi</b> {shared_text(order.passenger_name or 'Yo‘lovchi', order.phone)}\n"
+                    f"<b>Yo‘lovchi telefoni</b> {escape(order.phone)}\n"
                     f"<b>Yo‘lovchi Telegram ID</b> <code>{order.passenger_id}</code>\n\n"
                     f"<b>Haydovchi</b> {escape(driver.full_name)}\n"
                     f"<b>Haydovchi raqami</b> {escape(driver.phone)}\n"
