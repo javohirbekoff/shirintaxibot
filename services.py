@@ -113,7 +113,7 @@ class TaxiServices:
 
             delivered = {offer.driver_id for offer in existing_offers}
             keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
-                text="🚖 Taksi chaqirish", callback_data=f"driver:claim:{order_id}",
+                text="✅ Zakazni olish", callback_data=f"driver:claim:{order_id}",
             )]])
             offer_text = f"🚕 <b>Yangi zakaz #{order_id}</b>\nSafar tafsilotlari zakazni qabul qilganingizda yuboriladi."
             retry_needed = False

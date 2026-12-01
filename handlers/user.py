@@ -40,8 +40,9 @@ ROLE_CHOICE = ReplyKeyboardMarkup(
     resize_keyboard=True,
     is_persistent=True,
 )
+CALL_TAXI = "🚖 Taksi chaqirish"
 PASSENGER_MENU = ReplyKeyboardMarkup(
-    keyboard=[[KeyboardButton(text="📍 Zakaz berish")]],
+    keyboard=[[KeyboardButton(text=CALL_TAXI)]],
     resize_keyboard=True,
     is_persistent=True,
 )
@@ -103,7 +104,7 @@ async def passenger_menu(message: Message, state: FSMContext, db: Database) -> N
     await message.answer("Yo‘lovchi bo‘limi", reply_markup=PASSENGER_MENU)
 
 
-@router.message(F.text == "📍 Zakaz berish")
+@router.message(F.text.in_({CALL_TAXI, "📍 Zakaz berish"}))
 async def start_order(message: Message, state: FSMContext, db: Database) -> None:
     role = await db.get_user_role(message.from_user.id)
     if role == "driver":
